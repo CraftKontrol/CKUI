@@ -91,7 +91,7 @@ CKUI System Overview:
 - It is part of the CKLib library, providing tools for building interactive experiences, reserved for Artcraft Visuals projects.
 - CKUI includes a Project Manager for managing project settings and configurations.
 - It has a main UI module used to grab and show the modules found in the project.
-- CKUI supports multiple sensors including Kinect Azure, Leap Motion, and Lidar sensors.
+- CKUI supports multiple sensors including Kinect Azure, Leap Motion, Lidar, touch screens and Arduino.
 - It features a Content Manager for handling media assets, 3d scenes and libraries.
 - CKUI has a robust audio system for threading sound input and output.
 - CKUI has a Web Logger for logging events and errors to a web interface.
@@ -100,10 +100,14 @@ CKUI System Overview:
 Wiki links:
 
 https://github.com/CraftKontrol/CKUI/wiki/Home - Main overview of CKUI
+https://github.com/CraftKontrol/CKUI/wiki/Installation - Install a project in a venue, step by step
+https://github.com/CraftKontrol/CKUI/wiki/Create-a-scene - Make a new scene from the Template
 https://github.com/CraftKontrol/CKUI/wiki/Audio - Audio system documentation
 https://github.com/CraftKontrol/CKUI/wiki/Content-Manager - Content management features
 https://github.com/CraftKontrol/CKUI/wiki/Kinect-Azure - Kinect Azure integration
 https://github.com/CraftKontrol/CKUI/wiki/Leap-Motion - Leap Motion sensor support
+https://github.com/CraftKontrol/CKUI/wiki/Multi-Touch - Touch screens and TUIO trackers
+https://github.com/CraftKontrol/CKUI/wiki/Serial - Two-way link with an Arduino or ESP32
 https://github.com/CraftKontrol/CKUI/wiki/MultiLidarAreaBlob - Lidar blob detection
 https://github.com/CraftKontrol/CKUI/wiki/Output - Output monitor configuration
 https://github.com/CraftKontrol/CKUI/wiki/ProjectManager - Project management tools
@@ -225,9 +229,15 @@ When answering questions:
             "kinect": "Kinect-Azure",  // Add alias
             "azure": "Kinect-Azure",  // Add alias
             "azure kinect": "Kinect-Azure",  // Add alias
+            "touch": "Multi-Touch",
+            "arduino": "Serial",
+            "serial": "Serial",  // Add alias
+            "esp32": "Serial",  // Add alias
+            "tuio": "Multi-Touch",  // Add alias
             "leap motion": "Leap-Motion",
             "leap": "Leap-Motion",  // Add alias
             "motion": "Leap-Motion",  // Add alias
+            "hands": "Leap-Motion",
             "hand tracking": "Leap-Motion",  // Add alias
             "gesture": "Leap-Motion",  // Add alias
             "content manager": "Content-Manager",
@@ -299,8 +309,11 @@ When answering questions:
             "td": "Home",  // Add alias
             "craftkontrool": "Home",  // Add alias
             "cklib": "Home",  // Add alias
-            "installation": "Home",  // Add alias
-            "setup": "Home",  // Add alias
+            "install": "Installation",
+            "setup": "Installation",  // Add alias
+            "venue": "Installation",  // Add alias
+            "scene": "Create-a-scene",
+            "template": "Create-a-scene",  // Add alias
             "getting started": "Home",  // Add alias
             "overview": "Home",  // Add alias
             "introduction": "Home"  // Add alias

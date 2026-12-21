@@ -18,15 +18,41 @@ from TDStoreTools import StorageManager
 TDF = op.TDModules.mod.TDFunctions
 import subprocess
 import platform
+import json
 import requests
+import threading
+import time
 from ckserverapi import CKServerApi
 
 BASE = "https://www.artcraft-zone.com/CK"
-TOKEN_LOG = parent().par.Tokenlog.eval()
-TOKEN_SYNC = parent().par.Tokensync.eval()
-TOKEN_ADMIN = parent().par.Tokenadmin.eval()
+# The token is read from config.json, it is never saved in the .tox: "CKServer": {"TokenLog": "..."}
+try:
+	with open(project.folder + '/config.json') as configFile:
+		TOKEN_LOG = json.load(configFile).get('CKServer', {}).get('TokenLog', '')
+except (OSError, ValueError):
+	TOKEN_LOG = ''
 
-client = CKServerApi(BASE, TOKEN_LOG, TOKEN_SYNC, TOKEN_ADMIN)
+client = CKServerApi(BASE, TOKEN_LOG, '')
+
+# Background sending to CKServer (see LoggerExt.logToCKServer)
+_ckserver_lock = threading.Lock()
+_ckserver_errors = []		# filled by the send threads, printed on the main thread
+
+
+def _ckserver_send(payload):
+	"""Background thread: one log_append request. No TouchDesigner call here."""
+	try:
+		with _ckserver_lock:
+			result = client._post('log_append', payload)
+		if not result.get('ok'):
+			_ckserver_errors.append("CKServer logging failed: {}".format(
+				result.get('error', result.get('message', 'Unknown error'))))
+	except requests.exceptions.HTTPError:
+		pass		# server refused this line: dropped, as before
+	except requests.exceptions.RequestException as req_err:
+		_ckserver_errors.append("CKServer request error: {}".format(req_err))
+	except Exception as err:
+		_ckserver_errors.append("Unexpected error in CKServer logging: {}".format(err))
 
 class LoggerExt:
 	"""
@@ -460,6 +486,8 @@ class LoggerExt:
 		# Prevent infinite loop if error occurs during CKServer logging
 		if hasattr(self, '_ckserver_error_logged') and self._ckserver_error_logged:
 			return
+		if not TOKEN_LOG: # no token in config.json: local logs only
+			return
 			
 		try:
 			# Get device_id and user_id from StateMachine if available
@@ -480,39 +508,29 @@ class LoggerExt:
 				log_parts.append(stack_info)
 			
 			log_message = " - ".join(log_parts)
-			
+
 			# Map TD log level to lowercase
 			level = logItemDict['level'].lower()
-			
-			# Send to CKServer with specific error handling
-			try:
-				result = client.log_append(
-					device_id=device_id,
-					msg=log_message,
-					user_id=user_id,
-					level=level
-				)
-				
-				if not result.get('ok'):
-					self._ckserver_error_logged = True
-					print(f"CKServer logging failed: {result.get('error', result.get('message', 'Unknown error'))}")
-					self._ckserver_error_logged = False
-					
-			except requests.exceptions.HTTPError as http_err:
-				self._ckserver_error_logged = True
-				#print(f"CKServer HTTP error: {http_err.response.status_code} - {http_err.response.reason}")
-				try:
-					error_data = http_err.response.json()
-					pass
-				except:
-					pass
-				self._ckserver_error_logged = False
-				
-			except requests.exceptions.RequestException as req_err:
-				self._ckserver_error_logged = True
-				print(f"CKServer request error: {req_err}")
-				self._ckserver_error_logged = False
-				
+
+			# Errors met by earlier background sends, reported here on the main thread
+			while _ckserver_errors:
+				print(_ckserver_errors.pop(0))
+
+			# Send in a background thread: the HTTP round trip (~150 ms) must never
+			# block TouchDesigner's main thread (it stalls the frame and the audio).
+			# No queue: each message has its own thread; the lock keeps the shared
+			# HTTP session to one request at a time. 'ts' keeps the message time.
+			payload = {
+				"token": client.token_log,
+				"deviceId": device_id,
+				"userId": user_id,
+				"level": level,
+				"msg": log_message,
+				"ts": int(time.time()),
+			}
+			threading.Thread(target=_ckserver_send, args=(payload,), daemon=True,
+							 name='CKServer log').start()
+
 		except Exception as err:
 			# Catch-all for unexpected errors
 			self._ckserver_error_logged = True
@@ -887,18 +905,13 @@ class LoggerExt:
 		"""Handle CKServer logging toggle."""
 		self.isLoggingToCKServer = par.eval()
 		
-		if self.isLoggingToCKServer:
-			self.Info('CKServer remote logging enabled')
+		if self.isLoggingToCKServer and not TOKEN_LOG:
+			self.Warning('CKServer: no token, add "CKServer": {"TokenLog": "..."} in config.json and restart')
+		elif self.isLoggingToCKServer:
 			# Test connection
 			try:
-				health = client.health()
-				
-				if isinstance(health, dict) and health.get('ok'):
-					actions = health.get('actions', [])
-					self.Info(f"CKServer connection successful (PHP {health.get('php', 'unknown')}, {len(actions)} actions available)")
-				else:
-					error_msg = health.get('error') or health.get('message') or 'Health check returned ok=False'
-					self.Warning(f"CKServer health check failed: {error_msg}")
+				client.log_append(project.name.split('.')[0], 'CKServer connection test')
+				self.Info('CKServer remote logging enabled, connection OK')
 			except Exception as err:
 				self.Error(f"CKServer connection test failed: {err}")
 		else:

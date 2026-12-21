@@ -2,6 +2,8 @@
 Project Manager Extension for TouchDesigner
 Author: Arnaud Cassone / CraftKontrol
 It manages project setup, library paths, and dependencies.
+It also sets the Windows process priority and power plan (page Performance,
+see SetPerformance).
 """
 
 import json
@@ -17,6 +19,22 @@ import json
 import urllib.request
 import os
 import sys
+import re
+import shutil
+import traceback
+import ctypes
+import platform
+
+# Windows power plans. HIGH_COPY is our copy of High performance, for the Windows installs that hide it
+PLAN_HIGH = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'
+PLAN_HIGH_COPY = 'c4c4c4c4-0000-4000-8000-000000000001'
+PLAN_BALANCED = '381b4222-f694-41f0-9685-ff5bb260df2e'
+
+# Lines of config.json to fill for each installation, never saved in the .tox
+CONFIG_SECRETS = {
+	"CKServer": {"TokenLog": ""}, # needed by the Logger to send the logs to CKServer
+	"WebLogger": {"Password": ""}, # empty = no password, and no remote control
+}
 
 
 class ProjectManagerExt:
@@ -39,6 +57,8 @@ class ProjectManagerExt:
 		TDF.createProperty(self, 'GGEN', value='Unknown', dependable=True,readOnly=False)
 		TDF.createProperty(self, 'TerrainTools', value='Unknown', dependable=True,readOnly=False)
 		TDF.createProperty(self, 'CKUIColor', value=(0,0.5,1), dependable=True,readOnly=False)
+		TDF.createProperty(self, 'PriorityStatus', value='Unknown', dependable=True,readOnly=False)
+		TDF.createProperty(self, 'PowerPlanStatus', value='Unknown', dependable=True,readOnly=False)
 		# attributes:
 		self.a = 0 # attribute
 		self.B = 1 # promoted attribute
@@ -122,18 +142,68 @@ class ProjectManagerExt:
 	def Setup(self):
 		op.Logger.Info(me,"Setup Project Manager...")
 		self.State = 'Setup'
-		self.InitializeLogger()
-		self.CheckConfig()
-		self.CheckGitignore()
-		self.UpdateLibraries()
-		self.CheckDependencies()
-		self.GetSystemInfo()
-		self.SetColors()
-		op.Logger.Info(me,"Project Manager Ready.") 
-		self.State = 'Ready'
+		errors = 0
+		# A step that fails is written in the Logger and does not stop the next ones
+		for step in [self.InitializeLogger, self.SetPerformance, self.CheckConfig, self.CheckGitignore,
+					self.UpdateLibraries, self.CheckDependencies, self.GetSystemInfo, self.SetColors]:
+			try:
+				step()
+			except Exception:
+				errors += 1
+				op.Logger.Error(me,"Setup: {} failed\n{}".format(step.__name__, traceback.format_exc()))
+		self.State = 'Ready' if errors == 0 else '{} error(s), see Logger'.format(errors)
+		op.Logger.Info(me,"Project Manager: " + self.State)
 		op('DelayedStartup').run(delayFrames=1)
+		run('args[0].CheckUpdates()', self, delayMilliSeconds=10000, delayRef=op.TDResources)
 		pass
 	
+	def SetPerformance(self, powercfg=None):
+		"""
+		Apply the Performance page: process priority, power plan, screen always on (Windows only).
+		Windows needs about 3 seconds to change the power plan, so it is done in the background:
+		the function then calls itself with the powercfg process to write the result in the Logger.
+		"""
+		if platform.system() != 'Windows':
+			return
+		# On when the parameters do not exist (older ProjectManager.tox)
+		highPriority = bool(getattr(self.ownerComp.par, 'Highpriority', True))
+		highPower = bool(getattr(self.ownerComp.par, 'Highperformancepower', True))
+
+		if powercfg:
+			if powercfg.poll() is None: # not finished yet
+				run('args[0].SetPerformance(args[1])', self, powercfg, delayMilliSeconds=1000, delayRef=op.TDResources)
+				return
+			output = powercfg.stdout.read().strip()
+			activePlan = output.split('\n')[-1] # GUID: xxxx-xxxx (Plan name)
+			self.PowerPlanStatus = activePlan.split('(')[-1].split(')')[0]
+			expectedPlans = [PLAN_HIGH, PLAN_HIGH_COPY] if highPower else [PLAN_BALANCED]
+			if any(plan in activePlan for plan in expectedPlans):
+				op.Logger.Info(me,"Power plan: {}, screen always on: {}".format(self.PowerPlanStatus, highPower))
+			else:
+				op.Logger.Warning(me,"Power plan not changed, powercfg says: {}".format(output))
+			return
+
+		# Process priority (-1 = this process)
+		kernel32 = ctypes.windll.kernel32
+		kernel32.SetPriorityClass(ctypes.c_void_p(-1), 0x80 if highPriority else 0x20)
+		self.PriorityStatus = 'High' if kernel32.GetPriorityClass(ctypes.c_void_p(-1)) == 0x80 else 'Normal'
+		op.Logger.Info(me,"Process priority: {}".format(self.PriorityStatus))
+
+		# Screen: keep it on while TD runs, no screen saver
+		kernel32.SetThreadExecutionState(0x80000003 if highPower else 0x80000000)
+		if highPower:
+			ctypes.windll.user32.SystemParametersInfoW(0x0011, 0, None, 1)
+
+		# Power plan, then screen / sleep / hibernate timeouts = never and no screen saver at the next logon
+		command = 'powercfg /setactive ' + PLAN_BALANCED
+		if highPower:
+			command = ('powercfg /setactive {0} || (powercfg /duplicatescheme {0} {1} & powercfg /setactive {1})'
+				' & (for %t in (monitor standby hibernate) do @(powercfg /change %t-timeout-ac 0 & powercfg /change %t-timeout-dc 0))'
+				' & reg add "HKCU\\Control Panel\\Desktop" /v ScreenSaveActive /t REG_SZ /d 0 /f >nul').format(PLAN_HIGH, PLAN_HIGH_COPY)
+		powercfg = subprocess.Popen(command + ' & powercfg /getactivescheme', shell=True, text=True, errors='replace',
+			stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)
+		run('args[0].SetPerformance(args[1])', self, powercfg, delayMilliSeconds=3000, delayRef=op.TDResources)
+
 	def GetLocalIP(self):
 		hostname = socket.gethostname()    
 		IPAddr4 = socket.gethostbyname_ex(hostname)  
@@ -150,7 +220,7 @@ class ProjectManagerExt:
 			if par.name.startswith('Ipaddress'):
 				par.destroy()
 
-		IpAddresses = [] 
+		self.IpAddresses = []
 		# Store IP addresses in the list
 		for i, addr in enumerate(Addresses):
 			self.IpAddresses.append(addr)
@@ -166,14 +236,23 @@ class ProjectManagerExt:
 		op.Logger.Info(me,"System IP Addresses: {}".format(Addresses)) 
 
 	def CheckConfig(self):
-		# Check if the config file is present, if not create it
-		ProjConfig = self.ownerComp
+		"""Create config.json if it is missing, or add the lines that an older one does not have"""
 		configFilePath = project.folder + '/config.json'
-		if os.path.exists(configFilePath):
-			op.Logger.Info(me,"Config file found: {}".format(configFilePath))
-		else:
-			
+		if not os.path.exists(configFilePath):
 			self.SaveConfig()
+			return
+		with open(configFilePath) as configFile:
+			config = json.load(configFile)
+		missing = [name for name in CONFIG_SECRETS if name not in config]
+		if missing:
+			# written before the long parts of the file, Modules and Properties
+			config = {**{name: config[name] for name in config if name not in ('Modules', 'Properties')},
+				**{name: CONFIG_SECRETS[name] for name in missing},
+				**{name: config[name] for name in ('Modules', 'Properties') if name in config}}
+			with open(configFilePath, 'w') as configFile:
+				json.dump(config, configFile, indent=4)
+			op.Logger.Info(me,"Config file completed: {}".format(', '.join(missing)))
+		op.Logger.Info(me,"Config file found: {}".format(configFilePath))
 
 	def SaveConfig(self):
 		# Save the current configuration to a json file
@@ -183,6 +262,7 @@ class ProjectManagerExt:
 			"ToolsPath": ProjConfig.par.Libraries.eval(),
 			"LogPath": op.Logger.par.Logfolder.eval(),
 			"TouchDesignerVersion": app.build,
+			**CONFIG_SECRETS,
 			"Modules": {},
 			"Properties": {}
 			
@@ -229,10 +309,10 @@ class ProjectManagerExt:
 		if hasattr(op, 'WebLogger'): 
 			pass
 		
-  
+		self.find_all_python_executables()
 
 		# Initialize the logger
-		op.Logger.par.Logfolder = project.folder + '/Logs' 
+		op.Logger.par.Logfolder.expr = "project.folder + '/Logs' "
 		op.Logger.par.Active = True 
 		op.Logger.par.Logtofile = True
 		op.Logger.allowCooking = True
@@ -250,6 +330,10 @@ class ProjectManagerExt:
 		self.CKTDLibrary = 'Not Found'
 		self.GGEN = 'Not Found'
 		self.TerrainTools = 'Not Found'
+
+		if not os.path.isdir(self.ProjectLibPath):
+			op.Logger.Warning(me,"Libraries folder not found: {} (normal on an exhibition computer)".format(self.ProjectLibPath))
+			return
 
 		for folder in os.listdir(self.ProjectLibPath):
 			folderPath = os.path.join(self.ProjectLibPath, folder)
@@ -295,6 +379,153 @@ class ProjectManagerExt:
 				
 		op.Logger.Info(me,"All dependencies are met.")
 		
+	def CheckUpdates(self, always=False):
+		"""
+		Compare the version of each module (Header) with the library (README.md next to its .tox).
+		The dialog opens once for each new version, always=True (Check Updates button) opens it again.
+		No library on this computer: nothing happens.
+		"""
+		def readVersion(text): # "My Module  Version 1.040" gives 1.04, 0 if there is no version
+			version = re.search(r'(?m)Version +(\d+\.\d+)\s*$', text)
+			return float(version.group(1)) if version else 0
+
+		dialog = op('Dialogs/UpdateDialog')
+		if dialog is None: # ProjectManager.tox older than 1.044
+			op.Logger.Warning(me,"No updates: replace this Project Manager by the one of the library, only once")
+			return
+		dialog.destroyCustomPars()
+		page = dialog.appendCustomPage('Updates')
+		self.updates = {} # {toggle of the dialog: (module, version of the library)}
+		for module in [self.ownerComp] + op('/MainProject').findChildren(type=COMP, maxDepth=3):
+			if module.par['Header'] is None:
+				continue
+			readmePath = os.path.dirname(tdu.expandPath(str(module.par.externaltox))) + '/README.md'
+			if not os.path.exists(readmePath):
+				continue
+			with open(readmePath, encoding='utf-8-sig') as f:
+				library = readVersion(f.read())
+			current = readVersion(module.par.Header.label)
+			if library == current:
+				continue
+			toggle = page.appendToggle('Module{}'.format(len(page.pars)), label='{}   {} > {:.3f}'.format(module.name, '{:.3f}'.format(current) if current else '?', library))[0]
+			if library > current:
+				toggle.val = True
+				self.updates[toggle.name] = (module, library)
+			else: # newer in the project: shown, never replaced
+				toggle.label = '{}   {:.3f}, newer than the library {:.3f}'.format(module.name, current, library)
+				toggle.enable = False
+
+		names = ', '.join(toggle.label for toggle in page.pars if toggle.name in self.updates)
+		if not always:
+			with open(project.folder + '/config.json') as f:
+				proposed = json.load(f).get('Updates', {})
+			if all(library <= proposed.get(module.name, 0) for module, library in self.updates.values()):
+				return
+			op.Logger.Info(me,"Updates available: {}".format(names))
+			if hasattr(op, 'Output') and any(window.isOpen for window in op.Output.findChildren(type=windowCOMP)):
+				op.Logger.Info(me,"An output is open: the update dialog stays closed, use Check Updates")
+				return
+			dialog.op('AutoClose').run(delayMilliSeconds=30000)
+		dialog.op('Title').par.text = 'Choose the modules to update' if names else 'All the modules are up to date'
+		dialog.op('Window').par.winopen.pulse()
+
+	def AnswerUpdates(self, update):
+		"""Buttons of the update dialog: update the checked modules, or Later. The same versions are not proposed again"""
+		dialog = op('Dialogs/UpdateDialog')
+		dialog.op('Window').par.winclose.pulse()
+		configPath = project.folder + '/config.json'
+		with open(configPath) as f:
+			config = json.load(f)
+		for module, library in self.updates.values():
+			config.setdefault('Updates', {})[module.name] = library
+		with open(configPath, 'w') as f:
+			json.dump(config, f, indent=4)
+
+		modules = [module for name, (module, library) in self.updates.items() if update and dialog.par[name]]
+		if not modules:
+			return
+		# copy of the project, as it was saved the last time
+		os.makedirs(project.folder + '/Backup', exist_ok=True)
+		if os.path.exists(project.folder + '/' + project.name):
+			shutil.copyfile(project.folder + '/' + project.name, project.folder + '/Backup/BeforeUpdate_' + project.name)
+		modules.sort(key=lambda module: module == self.ownerComp) # the Project Manager is the last one
+		names, failed = [module.name for module in modules], []
+		for module, name in zip(modules, names):
+			try:
+				self.UpdateModule(module)
+			except Exception:
+				failed.append(name)
+				op.Logger.Error(me,"Update of {} failed, the old module is in the Backup folder\n{}".format(name, traceback.format_exc()))
+		# wires and columns of the image effects, when the new extensions are ready
+		run("if hasattr(op, 'Rendering') and hasattr(op.Rendering, 'UpdateFx'): op.Rendering.UpdateFx()", delayFrames=10, delayRef=op.TDResources)
+		text = 'Updated: {}\n\nSave the project and restart it. The old modules are in the Backup folder.'.format(', '.join(name for name in names if name not in failed))
+		if failed:
+			text += '\n\nFAILED: {}. Read the Logger.'.format(', '.join(failed))
+		op.TDResources.op('popDialog').OpenDefault(title='CKUI updates', buttons=['OK'], text=text)
+
+	def UpdateModule(self, module):
+		"""
+		Update a module with the one of the library, the old one is saved in the Backup folder.
+		The module stays in place, only its content is replaced. What belongs to the project is not touched:
+		settings, scenes, sensors, audio engines, image effects. (A copied scene would be loaded again from Template.tox, and lost.)
+		"""
+		def isProjectPart(child):
+			return (child.name == 'Scenes' or bool({'CKSensor', 'CKAudio'} & set(child.tags))
+				or child.name == 'Fx' and bool(child.findChildren(depth=1, tags=['CKFx']))) # effects of Rendering
+
+		def restoreSettings(settings):
+			for path, parName, mode, value, expression in settings:
+				par = op(path).par[parName] if op(path) else None
+				if par is None: # it does not exist any more
+					continue
+				if mode == ParMode.EXPRESSION:
+					par.expr = expression
+				elif mode == ParMode.CONSTANT:
+					par.val = value
+
+		name = module.name
+		toxPath, oldVersion = tdu.expandPath(str(module.par.externaltox)), module.par.Header.label.split(' ')[-1]
+		module.save('{}/Backup/{}_{}.tox'.format(project.folder, name, oldVersion))
+
+		# settings of the module, and of its components that have a global shortcut or a version (State Machine, effects...)
+		parts = tuple(child.path + '/' for child in module.children if isProjectPart(child))
+		components = [module] + [child for child in module.findChildren(type=COMP) if not (child.path + '/').startswith(parts or '-')
+			and (child.par.opshortcut.eval() or child.par['Header'] is not None)]
+		settings = [(component.path, par.name, par.mode, par.val, par.expr) for component in components for par in component.customPars
+			if par.page.name != 'External' and not par.readOnly and par.style not in ('Pulse', 'Header', 'Sequence')]
+		blocks = {par.name: module.seq[par.name].numBlocks for par in module.customPars if par.style == 'Sequence'}
+
+		# wires between the parts of the project and the rest of the module
+		opposite = {'inputConnectors': 'outputConnectors', 'outputConnectors': 'inputConnectors'}
+		wires = [(child, side, connector.index, wire.owner.name, wire.index) for child in module.children if child.isCOMP and isProjectPart(child)
+			for side in opposite for connector in getattr(child, side) for wire in connector.connections]
+
+		storage = op('/').create(baseCOMP, 'UpdateStorage')
+		storage.allowCooking = False
+		library = storage.loadTox(toxPath)
+
+		# content
+		for child in module.children:
+			if child.valid and not isProjectPart(child): # valid: a docked operator is destroyed with its owner
+				child.destroy()
+		module.copyOPs([child for child in library.children if not isProjectPart(child)
+			or child.name == 'Fx' and module.op('Fx') is None]) # Rendering older than 1.015: its Fx is replaced
+
+		for part, side, index, other, otherIndex in wires:
+			if module.op(other):
+				getattr(part, side)[index].connect(getattr(module.op(other), opposite[side])[otherIndex])
+
+		# parameters of the library, then the settings of the project
+		module.copyParameters(library, custom=True, builtin=True)
+		module.par.externaltox, module.par.enableexternaltox = toxPath, False
+		for parName in blocks:
+			if module.par[parName] is not None:
+				module.seq[parName].numBlocks = blocks[parName]
+		run('args[0](args[1])', restoreSettings, settings, delayFrames=5, delayRef=op.TDResources) # when the menus are ready
+		module.par.reinitextensions.pulse()
+		storage.destroy()
+		op.Logger.Info(me,"Module updated: {} {} > {}".format(name, oldVersion, module.par.Header.label.split(' ')[-1]))
+
 	def DownloadLibrary(self, libName):
 		# Download the specified library from Github
 		import git
@@ -350,21 +581,19 @@ class ProjectManagerExt:
 		pass
 	
 	def LogMessage(self, info):
-		# Log message to WebLogger if available
-		if hasattr(op, 'WebLogger'):
-			date = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-			level = info['logItemDict']['level']
-			message = info['logItemDict']['message'] #Raw message
-			traceback = message.split('-')[0].strip().split('path:')[1].strip()
-			node = op(traceback) # Get the operator from the path
-			node = node.name # Get the operator name
-			text = message.split('-')[1].strip() # Extract the actual log message
-			# format the info dict to send to WebLogger in json
-			infos = {"type": "error", "errorType": level, "errorMsg": text, "errorSrc": node, "traceback": traceback, "date": date}
-			# Send the log message to WebLogger via WebSocket
-			op.WebLogger.op('webserver1').webSocketSendText(op.WebLogger.op('table_clients')[1,0], json.dumps(infos))
+		"""Send the log message to all the browsers connected to the WebLogger"""
+		if not hasattr(op, 'WebLogger'):
 			return
-		
+		message = info['logItemDict']['message']
+		path = ''
+		if 'path:' in message: # op.Logger.Info(me, "text") gives "type:textDAT path:/... - text"
+			source, separator, message = message.partition(' - ')
+			path = source.split('path:')[1]
+		data = json.dumps({"type": "error", "errorType": info['logItemDict']['level'], "errorMsg": message,
+			"errorSrc": path.split('/')[-1], "traceback": path, "date": datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')})
+		for row in op.WebLogger.op('table_clients').rows()[1:]:
+			op.WebLogger.op('webserver1').webSocketSendText(row[0].val, data)
+
 	def DownloadInstallPython(self, version):
 		# Download and install the specified Python version
 		if version == "":

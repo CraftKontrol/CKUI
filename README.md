@@ -1,5 +1,5 @@
 # CKUI Wiki Folder
-## Version 1.002
+## Version 1.003
 ### Author: Arnaud Cassone © Artcraft Visuals
 
 <img width="320" height="133" alt="CKUI official logo - Artcraft Visuals branding for the TouchDesigner-based UI framework and project management system" src="https://github.com/user-attachments/assets/b3413eec-c39a-4d50-a23b-e77bf7ff7962" />
@@ -27,14 +27,19 @@ The assistant provides accurate answers based exclusively on the official CKUI d
 
 ## CKUI Project Manager
 
-The CKUI Project Manager is a powerful tool for organizing and managing your CKUI projects. It provides a centralized interface for:
+The Project Manager prepares a CKUI project when it starts:
 
-- **Project Creation**: Set up new CKUI projects with predefined templates and configurations
-- **Asset Management**: Organize media files, textures, and resources across your projects
-- **Module Integration**: Easily add and configure CKUI modules within your project structure
-- **Version Control**: Track changes and maintain project versions for better workflow management
-- **Export/Import**: Share project configurations and settings between different CKUI installations
+- **Setup**: create `config.json`, the logs folder and the `.gitignore` file if they are missing
+- **Libraries**: download the CKUI libraries on demand
+- **Updates**: compare the modules of the project with the library, and update them if you accept
+- **Python**: create a virtual environment and install packages
+- **Logger**: write the logs of the project, on the computer and on CKServer
+- **Performance**: run TouchDesigner in High process priority and switch Windows to the High performance power plan
 
-For detailed setup instructions and advanced features, refer to the WIKI section in the CKUI [documentation](https://github.com/CraftKontrol/CKUI/wiki/).
+## Documentation
+
+- [Installation](https://github.com/CraftKontrol/CKUI/wiki/Installation): install a project in a venue, step by step
+- [Create a scene](https://github.com/CraftKontrol/CKUI/wiki/Create-a-scene): make a new scene from the Template
+- [All the modules](https://github.com/CraftKontrol/CKUI/wiki)
 
 
