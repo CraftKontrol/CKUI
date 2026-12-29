@@ -139,8 +139,35 @@ class ProjectManagerExt:
 		# save the current project
 		project.save()
  
+	def UpdateVersion(self):
+		"""
+		Version of CKUI, called before each save of the project. 2026.12.46 = breaking change . new feature . save of Startup.toe
+		Only the Startup.toe of the library changes it: the last number goes up, here and in TOX/UI/README.md.
+		The first two are changed by hand in this README. A project copied from Startup.toe keeps its version.
+		"""
+		folder, name = os.path.split(project.folder)
+		readmePath = folder + '/README.md'
+		if name != 'StartupFile' or not project.name.startswith('Startup') or not os.path.exists(readmePath):
+			return
+		try:
+			with open(readmePath, encoding='utf-8-sig', newline='') as f:
+				readme = f.read()
+			version = re.search(r'(?m)^## Version (\d+\.\d+)\.(\d+)', readme)
+			if not version:
+				op.Logger.Warning(me,"CKUI version not changed, no line \"## Version 2026.12.46\" in {}".format(readmePath))
+				return
+			number = '{}.{}'.format(version.group(1), int(version.group(2)) + 1)
+			with open(readmePath, 'w', encoding='utf-8-sig', newline='') as f:
+				f.write(readme.replace(version.group(0), '## Version ' + number, 1))
+		except OSError as e: # the project must be saved in any case
+			op.Logger.Warning(me,"CKUI version not changed: {}".format(e))
+			return
+		self.ownerComp.par.Ckuiversion = number
+		op.Logger.Info(me,"CKUI version {}".format(number))
+
 	def Setup(self):
-		op.Logger.Info(me,"Setup Project Manager...")
+		version = self.ownerComp.par['Ckuiversion'] # None: ProjectManager.tox older than 1.051
+		op.Logger.Info(me,"Setup Project Manager, CKUI {}...".format(version if version is not None else ''))
 		self.State = 'Setup'
 		errors = 0
 		# A step that fails is written in the Logger and does not stop the next ones

@@ -1,5 +1,5 @@
 ﻿# Project Manager
-## Version 1.050
+## Version 1.051
 ### Author: Arnaud Cassone © Artcraft Visuals
 It's a TouchDesigner project configurator tool that helps manage project dependencies, configurations, and repositories. 
 It provides an easy way to set up and maintain a TouchDesigner projects with the necessary packages and settings.
@@ -45,6 +45,11 @@ The token is read from `config.json`, it is never saved in the .tox. Without a t
 A step of the Setup that fails does not stop the others. *Info* then shows the number of errors, and the Logger gives the name of the step and the Python error. Press *Manual Setup* to try again.
 A missing *Libraries* folder is not an error: it is normal on an exhibition computer.
 
+## CKUI version
+CKUI has one version for the whole, for example 2026.12.46: breaking change, new feature, then the number of saves of Startup.toe.
+- **CKUI Version** shows the version of the Startup.toe your project was made from. It is also in the log at each start. It never changes in a copied project.
+- In the library, each save of Startup.toe adds 1 to the last number, here and in `TOX/UI/README.md`. The first two numbers are changed by hand in this README, then the last one goes back to 0.
+
 ## Updates
 10 seconds after the startup, the Project Manager compares the version of each module with the library, and opens a dialog if there is something new. Choose the modules, then **Update** or **Later**.
 - The dialog opens once for each new version. **Check Updates** opens it again.
@@ -61,6 +66,7 @@ The project file and the old modules are copied in the *Backup* folder. Save the
 | Parameter | Type | Description |
 |----------------------|------|---------------------------------|
 |Info|Str|display the main status|
+|Ckuiversion|Str|Version of the Startup.toe this project was made from. It changes only when the Startup.toe of the library is saved|
 |Manualsetup|Pulse|start manual setup|
 |Logger|Str|display the Logger status|
 |Systeminfos|Header||
