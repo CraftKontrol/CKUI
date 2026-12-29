@@ -1,5 +1,5 @@
 ﻿# Project Manager
-## Version 1.049
+## Version 1.050
 ### Author: Arnaud Cassone © Artcraft Visuals
 It's a TouchDesigner project configurator tool that helps manage project dependencies, configurations, and repositories. 
 It provides an easy way to set up and maintain a TouchDesigner projects with the necessary packages and settings.
@@ -52,7 +52,8 @@ A missing *Libraries* folder is not an error: it is normal on an exhibition comp
 - Without an answer, it closes after 30 seconds and nothing changes.
 - A module that is newer in the project is shown, but never replaced.
 
-An update keeps the settings, the scenes, the sensors, the audio engines and the image effects of the project. **Other changes made inside a module are replaced**: uncheck the module to keep them.
+An update keeps the settings, the scenes, the sensors, the audio engines, the image effects and the camera shots of the project. **Other changes made inside a module are replaced**: uncheck the module to keep them.
+To protect a part of your own module, put the tag `CKProtected` on this component, directly inside the module: an update never replaces it.
 The project file and the old modules are copied in the *Backup* folder. Save the project and restart it after an update.
 > note: a project made before version 1.044 cannot update itself. Replace its Project Manager by the one of the library once, then use Check Updates.
 

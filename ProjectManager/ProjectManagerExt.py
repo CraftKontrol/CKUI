@@ -467,10 +467,10 @@ class ProjectManagerExt:
 		"""
 		Update a module with the one of the library, the old one is saved in the Backup folder.
 		The module stays in place, only its content is replaced. What belongs to the project is not touched:
-		settings, scenes, sensors, audio engines, image effects. (A copied scene would be loaded again from Template.tox, and lost.)
+		settings, scenes, sensors, audio engines, image effects, and every component with the tag CKProtected. (A copied scene would be loaded again from Template.tox, and lost.)
 		"""
 		def isProjectPart(child):
-			return (child.name == 'Scenes' or bool({'CKSensor', 'CKAudio'} & set(child.tags))
+			return (child.name == 'Scenes' or bool({'CKSensor', 'CKAudio', 'CKProtected'} & set(child.tags))
 				or child.name == 'Fx' and bool(child.findChildren(depth=1, tags=['CKFx']))) # effects of Rendering
 
 		def restoreSettings(settings):
